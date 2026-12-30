@@ -6,6 +6,15 @@
 <meta name="theme-color" content="#07030a" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
+<meta name="description" content="点击屏幕来一场代码流星雨：2026 落幕，2027 开场 — 粉色爱心与代码雨组成的跨年祝福动画。" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="2026 落幕 · 2027 开场" />
+<meta property="og:description" content="点击屏幕来一场代码流星雨 · 跨年祝福动画" />
+<meta property="og:url" content="https://toniaxuu.github.io/2026-farewell/" />
+<meta property="og:image" content="https://toniaxuu.github.io/2026-farewell/og-cover.jpg" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
 <title>2026 落幕 · 2027 开场</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -49,6 +58,45 @@
     .hint { font-size: 12px; opacity: .6; }
   }
   @media (prefers-reduced-motion: reduce) { .grain { animation: none; } }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .dots {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    top: max(12px, env(safe-area-inset-top)); display: flex; gap: 9px; z-index: 3;
+  }
+  .dot { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; cursor: pointer; position: relative; }
+  .dot::after {
+    content: ""; position: absolute; inset: 4px; border-radius: 50%;
+    background: rgba(255, 200, 225, .28); transition: background .25s, box-shadow .25s;
+  }
+  .dot.on::after { background: #ffd7ea; box-shadow: 0 0 8px rgba(255, 190, 220, .9); }
+  .dot:focus-visible::after { outline: 2px solid #ffd7ea; outline-offset: 2px; }
+  .sound {
+    position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top));
+    width: 36px; height: 36px; display: grid; place-items: center; z-index: 3;
+    border-radius: 50%; border: 1px solid rgba(255, 200, 225, .28);
+    background: rgba(20, 8, 18, .45); color: #e9a9c6; cursor: pointer;
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  }
+  .sound.on { color: #ffd7ea; border-color: rgba(255, 215, 234, .55); }
+  .sound .ic-on { display: none; }
+  .sound.on .ic-on { display: block; }
+  .sound.on .ic-off { display: none; }
+  .endbar {
+    position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 3;
+    display: flex; gap: 10px; transform: translate(-50%, 10px); opacity: 0;
+    pointer-events: none; transition: opacity .35s, transform .35s;
+  }
+  body.ending .endbar { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  body.ending .hint { opacity: 0; }
+  .endbtn {
+    padding: 8px 14px; border-radius: 18px;
+    font: 13px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #ffd7ea; background: rgba(28, 10, 24, .62); border: 1px solid rgba(255, 200, 225, .32);
+    cursor: pointer; letter-spacing: 1px; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  }
+  .endbtn:disabled { opacity: .55; cursor: default; }
+  body.reduced .dots, body.reduced .sound, body.reduced .endbar { display: none; }
+  body.lowfx .grain { display: none; }
 </style>
 </head>
 <body>
@@ -57,9 +105,24 @@
 <div class="scanlines"></div>
 <div class="grain"></div>
 <div class="hint" id="hint">
-  <span class="fine">点击 / 触摸：来一场流星雨 · 空格：下一句</span>
-  <span class="coarse">轻触屏幕：来一场流星雨</span>
+  <span class="fine">点击 / 滑动：流星雨 · 上滑 / 双击 / 空格：下一句 · 长按：快进 · 点爱心有惊喜</span>
+  <span class="coarse">轻触 / 滑动：流星雨 · 上滑 / 双击：下一句 · 长按：快进</span>
 </div>
+<div class="dots" id="dots" aria-label="文案进度"></div>
+<button class="sound" id="sound" type="button" aria-label="开关音效" title="开关音效">
+  <svg class="ic-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><line x1="16" y1="9" x2="21" y2="15"/><line x1="21" y1="9" x2="16" y2="15"/></svg>
+  <svg class="ic-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+</button>
+<div class="endbar" id="endbar">
+  <button class="endbtn" id="btn-save" type="button">保存图片</button>
+  <button class="endbtn" id="btn-rec" type="button">录屏 4 秒</button>
+  <button class="endbtn" id="btn-replay" type="button">再看一遍</button>
+</div>
+<div class="sr-only">
+  <h1>2026 落幕 · 2027 开场</h1>
+  <p>2026落幕。新的一年，好运+n，健康+n，财富+n。慢慢发光，凡是过往，皆得所愿。</p>
+</div>
+<noscript><p style="position:fixed;left:12px;bottom:12px;margin:0;color:#c98aa8;font:13px/1.5 sans-serif">请启用 JavaScript 播放动画：2026 落幕 · 2027 开场，凡是过往，皆得所愿。</p></noscript>
 
 <script>
 (() => {
@@ -133,6 +196,16 @@
   let rainHeadAtlas = null; // 雨滴头部（亮粉）
   let rainToneAtlases = []; // 雨滴尾迹（4 档暗粉）
   let textAtlas = null;     // 文案字形（纯白）
+
+  // 画质自适应：检测到持续低帧率时降级一次（降 DPR、减雨滴、关颗粒）
+  const quality = { low: false, dprCap: 2, rainMul: 1 };
+  let fpsAcc = 0, fpsN = 0;
+  let bursts = [];          // 点击爱心戳破后的飞散光点
+  let activeIdx = -1;       // 当前句子的进度点下标
+  let endingShown = false;
+  let finalChimed = false;
+  let ptr = { down: false, x0: 0, y0: 0, t0: 0, lastTap: 0, meteorAt: 0 };
+  let rec = null;           // MediaRecorder 实例（录制中）
 
   /* ============================================================
    * 3. 预渲染精灵：径向渐变光点，drawImage 比逐帧 shadowBlur 快得多
@@ -253,6 +326,7 @@
       const n = dense ? (Math.random() < 0.55 ? 3 : 2) : (Math.random() < 0.35 ? 2 : 1);
       for (let i = 0; i < n; i++) rain.push(newDrop(c, Math.random() * rows));
     }
+    if (quality.rainMul < 1) rain = rain.filter(() => Math.random() < quality.rainMul);
   }
 
   function drawRainLayer() {
@@ -386,12 +460,14 @@
     x.fillText(text, px, py);
   }
 
-  /* 生成一句文案的粒子：每个目标格都从中间一片椭圆区域里“飞”过来 */
-  function spawnPhrase(p) {
+  /* 生成一句文案的粒子：每个目标格都从中间一片椭圆区域里“飞”过来
+     keep=true 用于旋转/缩放后重排：保留原时间进度，粒子直接落位 */
+  function spawnPhrase(p, keep) {
     particles.length = 0;
+    const prevDelta = clock - spawnClock;
     const sampled = sampleText(p.text);
     const targets = sampled.pts;
-    spawnClock = DEBUG_INSTANT ? clock - 3 : clock;
+    spawnClock = keep ? clock - prevDelta : (DEBUG_INSTANT ? clock - 3 : clock);
     buildPhraseBmp(p.text, sampled.fsCss);
     const bandW = cols * 0.27;
     const bandH = rows * 0.17;
@@ -404,7 +480,7 @@
       particles.push({
         tx: tg.x, ty: tg.y,
         sx, sy, x: sx, y: sy,
-        t0: clock - (DEBUG_INSTANT ? 3 : 0),
+        t0: clock - ((DEBUG_INSTANT || keep) ? 3 : 0),
         delay: Math.random() * CONFIG.appearDur * 0.45,
         dur: 0.45 + Math.random() * 0.45,
         ax: (Math.random() - 0.5) * cols * 0.14,   // 飞行弧线的横向偏移
@@ -418,6 +494,7 @@
 
   /* 定格的字不再需要，全部变成向外飞散的光团 */
   function dissolve() {
+    Sound.whoosh();
     for (let i = 0; i < particles.length; i++) {
       const q = particles[i];
       if (q.state === 'out') continue;
@@ -525,6 +602,138 @@
     ctx.globalAlpha = 1;
   }
 
+  /* ---------- 爱心彩蛋：戳破后飞散的光点 ---------- */
+  function updateBursts(dt) {
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.age += dt;
+      if (b.age >= b.life) { bursts.splice(i, 1); continue; }
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.vx *= 1 - 2.0 * dt;
+      b.vy = b.vy * (1 - 2.0 * dt) - rows * 0.04 * dt;
+    }
+  }
+  function drawBursts(t) {
+    for (let i = 0; i < bursts.length; i++) {
+      const b = bursts[i];
+      const k = b.age / b.life;
+      const px = (b.x + 0.5) * cell;
+      const py = (b.y + 0.5) * cell;
+      ctx.globalAlpha = (1 - k) * (1 - k) * 0.9;
+      ctx.drawImage(sprites.dotPink, px - b.sz / 2, py - b.sz / 2, b.sz, b.sz);
+      if (b.age < 0.25) {
+        ctx.globalAlpha = 0.5 * (1 - b.age / 0.25);
+        ctx.drawImage(sprites.dotWhite, px - b.sz / 4, py - b.sz / 4, b.sz / 2, b.sz / 2);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---------- 音效引擎：WebAudio 现场合成，无外部音频文件 ---------- */
+  const Sound = (() => {
+    let ac = null, master = null, noiseBuf = null;
+    let enabled = false;
+    try { enabled = localStorage.getItem('farewell-sound') === '1'; } catch (e) { /* 隐私模式忽略 */ }
+    function ensure() {
+      if (ac) return true;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      ac = new AC();
+      master = ac.createGain();
+      master.gain.value = 0.55;
+      master.connect(ac.destination);
+      return true;
+    }
+    function tone(freq, t0, dur, type, vol, glideTo) {
+      if (!enabled || !ac) return;
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(freq, t0);
+      if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(master);
+      o.start(t0); o.stop(t0 + dur + 0.04);
+    }
+    function getNoise() {
+      if (noiseBuf) return noiseBuf;
+      const len = Math.floor(ac.sampleRate * 0.6);
+      noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return noiseBuf;
+    }
+    return {
+      get enabled() { return enabled; },
+      toggle() {
+        if (!enabled && !ensure()) return false;
+        enabled = !enabled;
+        if (enabled && ac.state === 'suspended') ac.resume();
+        if (enabled) tone(880, ac.currentTime + 0.01, 0.12, 'sine', 0.08);
+        try { localStorage.setItem('farewell-sound', enabled ? '1' : '0'); } catch (e) { /* 忽略 */ }
+        return enabled;
+      },
+      // 聚拢时的细碎敲击 + 定格时的一声轻铃
+      phraseStart() {
+        if (!enabled || !ensure()) return;
+        const t = ac.currentTime + 0.02;
+        for (let i = 0; i < 14; i++) {
+          tone(1100 + Math.random() * 2600, t + Math.random() * 0.7, 0.05, 'square', 0.015);
+        }
+        tone(659.25, t + 0.72, 0.5, 'sine', 0.08);
+        tone(987.77, t + 0.81, 0.85, 'sine', 0.07);
+      },
+      whoosh() {
+        if (!enabled || !ensure()) return;
+        const t = ac.currentTime + 0.01;
+        const src = ac.createBufferSource();
+        src.buffer = getNoise();
+        const lp = ac.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2200, t);
+        lp.frequency.exponentialRampToValueAtTime(240, t + 0.42);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.10, t + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        src.connect(lp); lp.connect(g); g.connect(master);
+        src.start(t); src.stop(t + 0.55);
+      },
+      final() {
+        if (!enabled || !ensure()) return;
+        const t = ac.currentTime + 0.02;
+        [659.25, 783.99, 987.77, 1318.51].forEach((f, i) => tone(f, t + i * 0.11, 0.85, 'sine', 0.07));
+      },
+    };
+  })();
+
+  /* ---------- 顶部进度点：点击跳句，当前句高亮 ---------- */
+  const dotsEl = document.getElementById('dots');
+  const dotBtns = [];
+  function buildDots() {
+    dotsEl.textContent = '';
+    dotBtns.length = 0;
+    for (let i = 0; i < CONFIG.timeline.length; i++) {
+      const p = CONFIG.timeline[i];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dot';
+      b.setAttribute('aria-label', '跳到第 ' + (i + 1) + ' 句：' + p.text);
+      b.addEventListener('click', () => jumpTo(p.start));
+      dotsEl.appendChild(b);
+      dotBtns.push(b);
+    }
+    activeIdx = -1;
+  }
+  function setActiveDot(i) {
+    if (i === activeIdx) return;
+    activeIdx = i;
+    for (let k = 0; k < dotBtns.length; k++) dotBtns[k].classList.toggle('on', k === i);
+  }
+
   /* ============================================================
    * 9. 时间轴调度：根据 clock 判断当前该“聚拢”还是“炸开”
    * ============================================================ */
@@ -544,6 +753,8 @@
       curPhrase = active;
       curScattered = false;
       spawnPhrase(active);
+      Sound.phraseStart();
+      setActiveDot(CONFIG.timeline.indexOf(active));
     }
     if (active && dissolving && !curScattered) {
       curScattered = true;
@@ -553,6 +764,7 @@
       curPhraseId = null;
       curPhrase = null;
       curScattered = false;
+      setActiveDot(-1);
     }
   }
 
@@ -561,6 +773,9 @@
     curPhrase = null;
     curScattered = false;
     particles = [];
+    bursts = [];
+    finalChimed = false;
+    setActiveDot(-1);
     lastTs = 0;
   }
 
@@ -570,6 +785,9 @@
     curPhrase = null;
     curScattered = false;
     particles = [];
+    bursts = [];
+    finalChimed = false;
+    setActiveDot(-1);
     lastTs = 0;
   }
 
@@ -577,7 +795,7 @@
    * 10. 尺寸适配
    * ============================================================ */
   function resize() {
-    const nd = Math.min(window.devicePixelRatio || 1, 2);
+    const nd = Math.min(window.devicePixelRatio || 1, quality.dprCap);
     const nw = Math.max(1, window.innerWidth);
     const nh = Math.max(1, window.innerHeight);
     if (bgGrad && nd === DPR && nw === W && nh === H) return;
@@ -611,8 +829,19 @@
     buildAtlases();
     buildHeart();
     buildRain();
-    // 重新采样当前正在展示的句子，避免缩放后文案错位
-    if (curPhraseId) spawnPhrase(curPhraseId);
+    // 重新采样当前正在展示的句子，保留时间进度（不重新聚拢一遍）
+    if (curPhrase) spawnPhrase(curPhrase, true);
+  }
+
+  /* 画质降级：低帧率时降一次 DPR、减雨滴、关颗粒层，之后不再升级回去避免抖动 */
+  function degradeQuality() {
+    if (quality.low) return;
+    quality.low = true;
+    quality.dprCap = 1.25;
+    quality.rainMul = 0.55;
+    document.body.classList.add('lowfx');
+    resize();
+    buildRain();
   }
 
   /* ============================================================
@@ -629,6 +858,7 @@
     }
     syncTimeline();
     updateParticles(dt);
+    updateBursts(dt);
   }
 
   function render() {
@@ -642,8 +872,9 @@
     // 发光元素统一用 lighter 叠加：重叠处更亮，有霓虹/荧光屏的质感
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(rainCanvas, 0, 0, W, H);   // 第 1 层：代码雨（暗粉 + 拖尾）
-    drawHeartHalo(clock);                    // 第 2 层：爱心氛围光
+    if (!quality.low) drawHeartHalo(clock);  // 第 2 层：爱心氛围光（低画质省掉）
     drawHeart(clock);                        // 第 3 层：粉色爱心
+    drawBursts(clock);                       // 第 3.5 层：戳破爱心的飞散光点
     drawParticles(clock);                    // 第 4 层：飞行中的文案光团 / 散开光斑
     drawPhraseBmp(clock);                    // 第 5 层：定格的高清文案
     drawFinalHeart(clock);                   // 第 6 层：结尾白色小爱心
@@ -653,14 +884,40 @@
 
   function frame(ts) {
     if (!lastTs) lastTs = ts;
-    let dt = (ts - lastTs) / 1000;
+    const rawDt = (ts - lastTs) / 1000;
+    let dt = rawDt;
     lastTs = ts;
     if (dt > 0.05) dt = 0.05;   // 切后台回来时不要一下跳太多
+
+    // 帧率采样：持续低于约 42fps 触发一次画质降级
+    if (!quality.low && rawDt > 0 && rawDt < 0.5) {
+      fpsAcc += rawDt;
+      fpsN++;
+      if (fpsN >= 90) {
+        const avg = fpsAcc / fpsN;
+        fpsAcc = 0;
+        fpsN = 0;
+        if (avg > 1 / 42) degradeQuality();
+      }
+    }
+    // 长按：加速时间轴（快进）
+    if (ptr.down && performance.now() - ptr.t0 > 450) dt *= 2.6;
 
     clock += dt;
     if (clock >= CONFIG.total) {
       if (CONFIG.loop) { clock -= CONFIG.total; resetCycle(); }
       else clock = CONFIG.total - 0.001;
+    }
+
+    // 结尾阶段：显示操作按钮、播放收尾音效
+    const showEnd = clock >= CONFIG.finalHeartAt;
+    if (showEnd !== endingShown) {
+      endingShown = showEnd;
+      document.body.classList.toggle('ending', showEnd);
+    }
+    if (!finalChimed && clock >= CONFIG.finalHeartAt) {
+      finalChimed = true;
+      Sound.final();
     }
 
     update(dt);
@@ -681,19 +938,135 @@
       rain.push(d);
     }
   }
-  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); meteorShower(); }, { passive: false });
+  function nextPhrase() {
+    const next = CONFIG.timeline.find((p) => p.start > clock + 0.05);
+    jumpTo(next ? next.start : CONFIG.finalHeartAt);
+  }
+
+  // 彩蛋：点到爱心内部 → 戳破飞散并重新点亮
+  function hitHeart(x, y) {
+    const s = Math.min(rows * 0.235, cols * (cols < rows ? 0.26 : 0.125));
+    const nx = (x / cell - 0.5 - cx) / s;
+    const ny = -(y / cell - 0.5 - cy) / s;
+    return Math.abs(nx) < 1.3 && Math.abs(ny) < 1.3 && heartF(nx, ny) < 0;
+  }
+  function heartBurst() {
+    for (let i = 0; i < heartCells.length; i++) {
+      const h = heartCells[i];
+      const ang = Math.atan2(h.gy - cy, h.gx - cx) + (Math.random() - 0.5) * 1.1;
+      const sp = cols * (0.10 + Math.random() * 0.30);
+      bursts.push({
+        x: h.gx, y: h.gy,
+        vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.8,
+        age: 0, life: 0.55 + Math.random() * 0.8,
+        sz: cell * (1.1 + Math.random() * 1.6),
+      });
+      h.reveal = clock + 0.15 + Math.random() * 0.85;  // 逐格重新点亮
+    }
+    Sound.whoosh();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const now = performance.now();
+    ptr.down = true;
+    ptr.x0 = e.clientX; ptr.y0 = e.clientY; ptr.t0 = now;
+    if (now - ptr.lastTap < 280) {          // 双击：下一句
+      ptr.lastTap = 0;
+      nextPhrase();
+    } else {
+      ptr.lastTap = now;
+    }
+    if (hitHeart(e.clientX, e.clientY)) heartBurst(); else meteorShower();
+  }, { passive: false });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!ptr.down) return;
+    e.preventDefault();
+    const dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
+    if (dx * dx + dy * dy > 900) {          // 拖动：沿途洒流星
+      const now = performance.now();
+      if (now - ptr.meteorAt > 90) { ptr.meteorAt = now; meteorShower(8); }
+    }
+  }, { passive: false });
+
+  function endPointer(e) {
+    if (!ptr.down) return;
+    ptr.down = false;
+    const ms = performance.now() - ptr.t0;
+    const dx = e.clientX - ptr.x0;
+    const dy = e.clientY - ptr.y0;
+    // 上滑（快、竖直向上）：下一句
+    if (ms < 500 && dy < -60 && Math.abs(dy) > Math.abs(dx)) nextPhrase();
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', () => { ptr.down = false; });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   // 手机上禁止拖动页面 / 下拉刷新
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+  // 切回前台重置帧时间，避免跳帧
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lastTs = 0; });
 
   // 空格：跳到下一句
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') {
       e.preventDefault();
-      const next = CONFIG.timeline.find((p) => p.start > clock + 0.05);
-      jumpTo(next ? next.start : CONFIG.finalHeartAt);
+      nextPhrase();
     }
   });
+
+  // 音效开关
+  const soundBtn = document.getElementById('sound');
+  soundBtn.classList.toggle('on', Sound.enabled);
+  soundBtn.addEventListener('click', () => {
+    soundBtn.classList.toggle('on', Sound.toggle());
+  });
+
+  // 结尾操作：保存图片 / 录屏 4 秒 / 再看一遍
+  const recBtn = document.getElementById('btn-rec');
+  document.getElementById('btn-save').addEventListener('click', () => {
+    if (!canvas.toBlob) return;
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '2026-farewell-' + Date.now() + '.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }, 'image/png');
+  });
+  recBtn.addEventListener('click', () => {
+    if (rec) return;
+    if (!canvas.captureStream || !window.MediaRecorder) { recBtn.textContent = '浏览器不支持'; return; }
+    let mime = 'video/webm;codecs=vp9';
+    if (typeof MediaRecorder.isTypeSupported === 'function' && !MediaRecorder.isTypeSupported(mime)) mime = 'video/webm';
+    let mr;
+    try {
+      mr = new MediaRecorder(canvas.captureStream(60), { mimeType: mime, videoBitsPerSecond: 6e6 });
+    } catch (err) {
+      recBtn.textContent = '浏览器不支持';
+      return;
+    }
+    const chunks = [];
+    rec = mr;
+    mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    mr.onstop = () => {
+      rec = null;
+      recBtn.disabled = false;
+      recBtn.textContent = '录屏 4 秒';
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '2026-farewell-' + Date.now() + '.webm';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    };
+    recBtn.disabled = true;
+    recBtn.textContent = '录制中…';
+    mr.start();
+    setTimeout(() => { if (rec === mr && mr.state !== 'inactive') mr.stop(); }, 4000);
+  });
+  document.getElementById('btn-replay').addEventListener('click', () => jumpTo(0));
 
   let resizeTimer = 0;
   function scheduleResize() {
@@ -707,12 +1080,53 @@
   /* ============================================================
    * 13. 启动
    * ============================================================ */
+  const URL_PARAMS = new URLSearchParams(location.search);
+  // URL 定制祝福：?to=小明 或 ?text=任意文案 → 开场多一句专属文案
+  (function applyCustomPhrase() {
+    const to = (URL_PARAMS.get('to') || '').trim().slice(0, 10);
+    const text = (URL_PARAMS.get('text') || '').trim().slice(0, 16);
+    const custom = text || (to ? to + '，新年快乐' : '');
+    if (!custom) return;
+    const SHIFT = 4.2;
+    CONFIG.timeline = [
+      { text: custom, start: 5.0, hold: 2.6 },
+      ...CONFIG.timeline.map((o) => ({ text: o.text, start: o.start + SHIFT, hold: o.hold })),
+    ];
+    CONFIG.finalHeartAt += SHIFT;
+    CONFIG.total += SHIFT;
+  })();
+
   buildSprites();
+  buildDots();
   // 调试用：地址后加 ?t=12.5 可直接从第 12.5 秒开始播放
-  const t0 = parseFloat(new URLSearchParams(location.search).get('t'));
+  const t0 = parseFloat(URL_PARAMS.get('t'));
   if (isFinite(t0) && t0 >= 0) { clock = t0; DEBUG_INSTANT = true; }
-  resize();
-  requestAnimationFrame(frame);
+
+  // 系统开启「减少动态效果」：直接给静态终幕画面，不跑动画循环
+  const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (REDUCED) {
+    document.body.classList.add('reduced');
+    document.getElementById('hint').textContent = '已根据系统设置减少动态效果，显示静态画面';
+    resize();
+    clock = CONFIG.finalHeartAt + 1.5;
+    const last = CONFIG.timeline[CONFIG.timeline.length - 1];
+    const holdPhrase = { text: last.text, start: -100, hold: 1e6 };
+    curPhrase = holdPhrase;
+    spawnPhrase(holdPhrase);
+    spawnClock = -10;
+    heartCells.forEach((h) => { h.reveal = -1; });
+    render();
+  } else {
+    resize();
+    requestAnimationFrame(frame);
+  }
+
+  // PWA：离线可用（仅 http(s) 环境注册，file:// 直接跳过）
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 })();
 </script>
 </body>

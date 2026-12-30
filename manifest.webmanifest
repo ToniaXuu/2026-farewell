@@ -1,0 +1,15 @@
+{
+  "name": "2026 落幕 · 2027 开场",
+  "short_name": "2027 开场",
+  "description": "2026 落幕 · 2027 开场 — 粉色爱心与代码雨组成的跨年祝福动画",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#07030a",
+  "theme_color": "#07030a",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
