@@ -95,6 +95,7 @@
 
   /* 白字用的小字符，远看像像素点阵 */
   const TEXT_GLYPHS = ['8', '0', '8', '0', 'B', '日', '&'];
+  const TEXT_SUB = 1;  // 飞行粒子采样倍率（定格清晰度由高清位图负责，这里保持轻量）
   const TEXT_FONT_STACK = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Heiti SC", sans-serif';
   const MONO_STACK = '"Consolas", "SF Mono", "SFMono-Regular", "Menlo", "Roboto Mono", "Courier New", monospace';
 
@@ -106,6 +107,9 @@
   // 代码雨单独画在离屏画布上：destination-out 逐帧衰减形成荧光拖尾
   const rainCanvas = document.createElement('canvas');
   const rctx = rainCanvas.getContext('2d');
+  // 文案定格期用的高清文字位图：每句只渲染一次，逐帧贴图，笔画保持字体原样锐利
+  const phraseBmp = document.createElement('canvas');
+  const pctx = phraseBmp.getContext('2d');
 
   let W = 0, H = 0, DPR = 1, RAIN_DPR = 1, cell = 10, cols = 0, rows = 0, cx = 0, cy = 0;
   let rain = [];          // 代码雨雨滴
@@ -114,7 +118,9 @@
   let particles = [];     // 文案字符粒子（聚拢 / 定格 / 散开）
   let clock = 0;          // 本轮时间轴（秒）
   let lastTs = 0;
-  let curPhraseId = null; // 当前正在展示的句子下标
+  let curPhraseId = null; // 当前正在展示的句子（对象引用）
+  let curPhrase = null;   // 当前句子本体（含 start / hold）
+  let spawnClock = 0;     // 当前句子开始聚拢的时刻
   let curScattered = false;
   let sprites = {};
   let bgGrad = null;      // 背景径向渐变（resize 时重建）
@@ -123,6 +129,7 @@
   // 字形预渲染图集：设备像素级 1:1 贴图，比每帧 fillText 更锐利、更省性能
   let atlasPx = 16;         // 雨滴图集单格（设备像素）
   let textBoxPx = 20;       // 文案字形图集单格（设备像素）
+  let textDrawPx = 16;      // 文案字形实际绘制尺寸（设备像素）
   let rainHeadAtlas = null; // 雨滴头部（亮粉）
   let rainToneAtlases = []; // 雨滴尾迹（4 档暗粉）
   let textAtlas = null;     // 文案字形（纯白）
@@ -170,6 +177,7 @@
   function buildAtlases() {
     atlasPx = Math.max(12, Math.round(cell * DPR));
     textBoxPx = Math.round(atlasPx * 1.3);
+    textDrawPx = Math.max(6, Math.round(textBoxPx * 0.82));
     rainHeadAtlas = makeAtlas(RAIN_CHARS, 700, Math.round(atlasPx * 0.86), atlasPx, RAIN_HEAD);
     rainToneAtlases = RAIN_TONES.map((col) => makeAtlas(RAIN_CHARS, 600, Math.round(atlasPx * 0.86), atlasPx, col));
     textAtlas = makeAtlas(TEXT_GLYPHS, 800, Math.round(atlasPx * 1.16), textBoxPx, '#ffffff');
@@ -289,7 +297,7 @@
     const sz = Math.min(W, H) * 0.82 * pulse;
     const px = (cx + 0.5) * cell;
     const py = (cy + 0.5) * cell;
-    ctx.globalAlpha = 0.10 * k;
+    ctx.globalAlpha = 0.06 * k;
     ctx.drawImage(sprites.haloPink, px - sz / 2, py - sz / 2, sz, sz);
   }
 
@@ -315,39 +323,76 @@
    *    采样出来的每个点就是一个字符粒子
    * ============================================================ */
   function sampleText(text) {
+    // 按 TEXT_SUB 倍细分采样：1 格拆成 SUB×SUB 个采样点，输出的坐标仍是「格」单位（可为小数）
+    const fc = cols * TEXT_SUB;
+    const fr = rows * TEXT_SUB;
     const m = document.createElement('canvas');
-    m.width = cols;
-    m.height = rows;
+    m.width = fc;
+    m.height = fr;
     const x = m.getContext('2d', { willReadFrequently: true });
 
     // 竖屏手机受宽度限制，字高同时按行数和列数取小值
-    let fs = Math.max(10, Math.round(Math.min(rows * 0.235, cols * 0.165)));
+    let fs = Math.max(10, Math.round(Math.min(fr * 0.235, fc * 0.165)));
     const fontOf = (n) => `900 ${n}px ${TEXT_FONT_STACK}`;
     x.font = fontOf(fs);
     const w = x.measureText(text).width;
-    if (w > cols * 0.86) {                              // 太长就等比缩小
-      fs = Math.max(7, Math.floor(fs * (cols * 0.86) / w));
+    if (w > fc * 0.86) {                                // 太长就等比缩小
+      fs = Math.max(7, Math.floor(fs * (fc * 0.86) / w));
       x.font = fontOf(fs);
     }
     x.textAlign = 'center';
     x.textBaseline = 'middle';
     x.fillStyle = '#fff';
-    x.fillText(text, cols / 2, rows / 2);
+    x.fillText(text, fc / 2, fr / 2);
 
-    const data = x.getImageData(0, 0, cols, rows).data;
+    const data = x.getImageData(0, 0, fc, fr).data;
     const out = [];
-    for (let gy = 0; gy < rows; gy++) {
-      for (let gx = 0; gx < cols; gx++) {
-        if (data[(gy * cols + gx) * 4 + 3] > 110) out.push({ x: gx, y: gy });
+    for (let fy = 0; fy < fr; fy++) {
+      for (let fx = 0; fx < fc; fx++) {
+        // 阈值取高一些，只保留笔画实心部分，不把抗锯齿毛边采进来
+        if (data[(fy * fc + fx) * 4 + 3] > 140) {
+          out.push({ x: (fx + 0.5) / TEXT_SUB - 0.5, y: (fy + 0.5) / TEXT_SUB - 0.5 });
+        }
       }
     }
-    return out;
+    // fs 由「细分格」换算回 CSS 像素，供高清文字位图使用同一字号
+    return { pts: out, fsCss: fs * cell / TEXT_SUB };
+  }
+
+  /* 把整句文案按设备分辨率渲染成位图：外层一圈粉色柔光 + 实心白字亮核 */
+  function buildPhraseBmp(text, fsCss) {
+    if (phraseBmp.width !== canvas.width || phraseBmp.height !== canvas.height) {
+      phraseBmp.width = canvas.width;
+      phraseBmp.height = canvas.height;
+    }
+    const x = pctx;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.clearRect(0, 0, phraseBmp.width, phraseBmp.height);
+    x.setTransform(DPR, 0, 0, DPR, 0, 0);
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.font = `900 ${fsCss}px ${TEXT_FONT_STACK}`;
+    const px = cols * cell / 2;
+    const py = rows * cell / 2;
+    x.shadowColor = 'rgba(255,150,200,0.85)';
+    x.shadowBlur = Math.max(8, cell * DPR * 1.1);
+    x.fillStyle = '#fff';
+    x.fillText(text, px, py);
+    // 关掉阴影后叠两遍纯白实心字，笔画边缘回到字体原始锐度
+    x.shadowColor = 'rgba(0,0,0,0)';
+    x.shadowBlur = 0;
+    x.fillStyle = '#ffffff';
+    x.fillText(text, px, py);
+    x.fillText(text, px, py);
   }
 
   /* 生成一句文案的粒子：每个目标格都从中间一片椭圆区域里“飞”过来 */
   function spawnPhrase(p) {
     particles.length = 0;
-    const targets = sampleText(p.text);
+    const sampled = sampleText(p.text);
+    const targets = sampled.pts;
+    spawnClock = DEBUG_INSTANT ? clock - 3 : clock;
+    buildPhraseBmp(p.text, sampled.fsCss);
     const bandW = cols * 0.27;
     const bandH = rows * 0.17;
     for (let i = 0; i < targets.length; i++) {
@@ -414,43 +459,42 @@
   }
 
   function drawTextGlyph(q, px, py, alpha, t) {
-    const tw = 0.9 + 0.1 * Math.sin(t * 6 + q.ph);
+    const tw = 0.96 + 0.04 * Math.sin(t * 6 + q.ph);
     ctx.globalAlpha = alpha * tw;
-    const sp = textBoxPx / DPR;
+    const sp = textDrawPx / DPR;
     // 对齐到设备像素，字形不糊
     const x = Math.round((px - sp / 2) * DPR) / DPR;
     const y = Math.round((py - sp / 2) * DPR) / DPR;
     ctx.drawImage(textAtlas, q.gi * textBoxPx, 0, textBoxPx, textBoxPx, x, y, sp, sp);
   }
 
-  function drawSolid(q, px, py, t) {
-    // 底层光晕 + 上层白色字形 = 发光点阵字
-    ctx.globalAlpha = 0.27;
-    const gs = cell * 2.6;
-    ctx.drawImage(sprites.blob, px - gs / 2, py - gs / 2, gs, gs);
-    drawTextGlyph(q, px, py, 1, t);
+  /* 定格阶段：贴高清文字位图（透明背景，直接叠在画面上） */
+  function drawPhraseBmp(t) {
+    if (!curPhrase) return;
+    const inA = (clock - spawnClock - CONFIG.appearDur * 0.7) / 0.3;
+    if (inA <= 0) return;
+    const outA = (curPhrase.start + curPhrase.hold + 0.24 - clock) / 0.24;
+    if (outA <= 0) return;
+    ctx.globalAlpha = Math.min(1, inA) * Math.min(1, outA) * (0.97 + 0.03 * Math.sin(t * 5));
+    ctx.drawImage(phraseBmp, 0, 0, W, H);
+    ctx.globalAlpha = 1;
   }
 
   function drawParticles(t) {
     for (let i = 0; i < particles.length; i++) {
       const q = particles[i];
+      if (q.state === 'solid') continue;   // 已定型的位置交给高清文字位图，不再逐点画字形
       const px = (q.x + 0.5) * cell;
       const py = (q.y + 0.5) * cell;
 
       if (q.state === 'in') {
         const prog = (clock - q.t0 - q.delay) / q.dur;
-        if (prog <= 0) continue;
-        if (prog < 1) {
-          // 还在飞：画成一团柔和的白色光斑，越接近目标越小越实
-          const sz = cell * (2.6 + 1.8 * (1 - prog));
-          ctx.globalAlpha = 0.32 + 0.55 * prog;
-          ctx.drawImage(sprites.blob, px - sz / 2, py - sz / 2, sz, sz);
-          if (prog > 0.55) drawTextGlyph(q, px, py, (prog - 0.55) / 0.45 * 0.9, t);
-        } else {
-          drawSolid(q, px, py, t);
-        }
-      } else if (q.state === 'solid') {
-        drawSolid(q, px, py, t);
+        if (prog <= 0 || prog >= 1) continue;
+        // 还在飞：画成一团柔和的白色光斑，越接近目标越小越实
+        const sz = cell * (2.6 + 1.8 * (1 - prog));
+        ctx.globalAlpha = 0.32 + 0.55 * prog;
+        ctx.drawImage(sprites.blob, px - sz / 2, py - sz / 2, sz, sz);
+        if (prog > 0.55) drawTextGlyph(q, px, py, (prog - 0.55) / 0.45 * 0.9, t);
       } else {
         const k = q.age / q.life;
         if (k >= 1) continue;
@@ -497,6 +541,7 @@
     }
     if (active && active !== curPhraseId) {
       curPhraseId = active;
+      curPhrase = active;
       curScattered = false;
       spawnPhrase(active);
     }
@@ -506,12 +551,14 @@
     }
     if (!active && curPhraseId !== null) {
       curPhraseId = null;
+      curPhrase = null;
       curScattered = false;
     }
   }
 
   function resetCycle() {
     curPhraseId = null;
+    curPhrase = null;
     curScattered = false;
     particles = [];
     lastTs = 0;
@@ -520,6 +567,7 @@
   function jumpTo(t) {
     clock = t;
     curPhraseId = null;
+    curPhrase = null;
     curScattered = false;
     particles = [];
     lastTs = 0;
@@ -596,8 +644,9 @@
     ctx.drawImage(rainCanvas, 0, 0, W, H);   // 第 1 层：代码雨（暗粉 + 拖尾）
     drawHeartHalo(clock);                    // 第 2 层：爱心氛围光
     drawHeart(clock);                        // 第 3 层：粉色爱心
-    drawParticles(clock);                    // 第 4 层：白色文案 / 光团
-    drawFinalHeart(clock);                   // 第 5 层：结尾白色小爱心
+    drawParticles(clock);                    // 第 4 层：飞行中的文案光团 / 散开光斑
+    drawPhraseBmp(clock);                    // 第 5 层：定格的高清文案
+    drawFinalHeart(clock);                   // 第 6 层：结尾白色小爱心
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
   }
