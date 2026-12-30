@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>2026 落幕 · 2027 开场</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d070c; overflow: hidden; }
+  #stage { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+  /* 暗角 + 极淡扫描线，让画面更接近视频里的笔记本屏幕质感 */
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(0,0,0,.55) 100%);
+  }
+  .scanlines {
+    position: fixed; inset: 0; pointer-events: none; opacity: .05;
+    background: repeating-linear-gradient(to bottom, #fff 0 1px, transparent 1px 3px);
+  }
+  .hint {
+    position: fixed; right: 18px; bottom: 14px; pointer-events: none; user-select: none;
+    color: #c98aa8; font: 13px/1.4 -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+    letter-spacing: 1px; opacity: .5;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="vignette"></div>
+<div class="scanlines"></div>
+<div class="hint" id="hint">点击 / 触摸：来一场流星雨 · 空格：下一句</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ============================================================
+   * 1. 配置区：改文案、改节奏、改颜色都在这里
+   * ============================================================ */
+  const CONFIG = {
+    bg: '#0f0710',                 // 背景色（偏紫的近黑）
+    cell: 10,                      // 网格单元大小（CSS px），整屏所有元素都按这个栅格对齐
+
+    // 每句文案：start = 开始时间(秒)，hold = 停留时长(秒)
+    // 句子之间留出空隙，空隙里上一句会“炸开”成白色光团再散掉
+    timeline: [
+      { text: '2026落幕', start: 5.0,  hold: 2.9 },
+      { text: '新的一年', start: 10.6, hold: 2.4 },
+      { text: '好运+n',   start: 15.2, hold: 1.9 },
+      { text: '健康+n',   start: 17.6, hold: 1.9 },
+      { text: '财富+n',   start: 20.0, hold: 1.9 },
+      { text: '慢慢发光', start: 25.0, hold: 2.2 },
+      { text: '凡是过往', start: 27.7, hold: 2.2 },
+      { text: '皆得所愿', start: 30.4, hold: 3.2 },
+    ],
+
+    appearDur: 0.85,               // 文案从光团聚合到字形的最长时间(秒)
+    scatterDur: 0.55,              // 文案炸开成光团的时长(秒)
+    finalHeartAt: 34.4,            // 结尾白色实心小爱心出现的时间(秒)
+    total: 40,                     // 一整轮时长(秒)，到点自动从头循环
+    loop: true,
+  };
+
+  /* 代码雨字符池：英文字符 + 符号 + 少量假名，做出“终端代码流”的味道 */
+  const RAIN_CHARS = '01{}[]()<>=+-*/;:._#%&$@ABCDEFXYZabcdefxyzｱｲｳｴｵｶｷｸｹｺ';
+  const RAIN_TONES = ['#6f3f5e', '#8b5273', '#ad6f92', '#c98aab'];
+  const RAIN_HEAD = '#ffd7ea';
+
+  /* 白字用的小字符，远看像像素点阵 */
+  const TEXT_GLYPHS = ['8', '0', '8', '0', 'B', '日', '&'];
+  const TEXT_FONT_STACK = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Heiti SC", sans-serif';
+  const MONO_STACK = '"Consolas", "SFMono-Regular", "Menlo", "Courier New", monospace';
+
+  /* ============================================================
+   * 2. 基础状态
+   * ============================================================ */
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  let W = 0, H = 0, DPR = 1, cell = 10, cols = 0, rows = 0, cx = 0, cy = 0;
+  let rain = [];          // 代码雨雨滴
+  let heartCells = [];    // 粉色爱心轮廓（含少量内部星点）
+  let finalCells = [];    // 结尾白色实心小爱心
+  let particles = [];     // 文案字符粒子（聚拢 / 定格 / 散开）
+  let clock = 0;          // 本轮时间轴（秒）
+  let lastTs = 0;
+  let curPhraseId = null; // 当前正在展示的句子下标
+  let curScattered = false;
+  let sprites = {};
+  let DEBUG_INSTANT = false; // 带 ?t= 参数调试时，让文案直接成型而不是从光团开始飞
+
+  /* ============================================================
+   * 3. 预渲染精灵：径向渐变光点，drawImage 比逐帧 shadowBlur 快得多
+   * ============================================================ */
+  function glowSprite(rgb, core) {
+    const S = 64;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, `rgba(${rgb},1)`);
+    g.addColorStop(core, `rgba(${rgb},.95)`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+    return c;
+  }
+  function buildSprites() {
+    sprites.blob     = glowSprite('255,244,250', 0.52); // 散开时的白色光团（软边大光晕）
+    sprites.dotPink  = glowSprite('255,166,208', 0.74); // 爱心粉点（核心硬一点）
+    sprites.dotWhite = glowSprite('255,255,255', 0.72); // 结尾白色小爱心
+  }
+
+  /* ============================================================
+   * 4. 爱心数学：隐式方程 (x²+y²-1)³ - x²y³ = 0
+   *    f < 0 在爱心内部；把坐标整体放大 1/band 后仍在外侧 → 就是轮廓带
+   * ============================================================ */
+  function heartF(x, y) {
+    const a = x * x + y * y - 1;
+    return a * a * a - x * x * y * y * y;
+  }
+
+  function buildHeart() {
+    heartCells = [];
+    finalCells = [];
+    // 横屏：爱心宽度约占屏宽 30%；竖屏（手机）：放大到约 60% 屏宽，避免被文案压住
+    const s = Math.min(rows * 0.235, cols * (cols < rows ? 0.26 : 0.125)); // 爱心半径（单位：格）
+    const band = 0.74;                               // 轮廓厚度：越小越粗
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        const nx = (gx - cx) / s;
+        const ny = -(gy - cy) / s;
+        if (Math.abs(nx) > 1.45 || Math.abs(ny) > 1.45) continue;
+
+        if (heartF(nx, ny) < 0) {
+          if (heartF(nx / band, ny / band) >= 0) {
+            // 轮廓带
+            heartCells.push({
+              gx, gy,
+              ph: Math.random() * 6.283,
+              sp: 0.7 + Math.random() * 1.6,
+              reveal: Math.random() * 1.5,   // 开场逐格点亮
+              size: 0.82 + Math.random() * 0.35,
+            });
+          } else if (Math.random() < 0.045) {
+            // 爱心内部稀疏星点
+            heartCells.push({
+              gx, gy,
+              ph: Math.random() * 6.283,
+              sp: 1.2 + Math.random() * 2.4,
+              reveal: 0.4 + Math.random() * 2.2,
+              size: 0.35 + Math.random() * 0.45,
+            });
+          }
+        }
+        // 结尾白色实心小爱心
+        if (heartF(nx / 0.27, ny / 0.27) < 0) {
+          finalCells.push({ gx, gy, delay: Math.random() * 0.9, ph: Math.random() * 6.283 });
+        }
+      }
+    }
+  }
+
+  /* ============================================================
+   * 5. 代码雨
+   * ============================================================ */
+  function newDrop(c, y) {
+    return {
+      c,
+      y,
+      speed: 6 + Math.random() * 16,              // 每秒下落多少格
+      len: 7 + Math.floor(Math.random() * 16),     // 尾迹长度
+      seed: Math.floor(Math.random() * RAIN_CHARS.length),
+    };
+  }
+  function buildRain() {
+    rain = [];
+    for (let c = 0; c < cols; c++) {
+      const n = Math.random() < 0.55 ? 3 : 2;
+      for (let i = 0; i < n; i++) rain.push(newDrop(c, Math.random() * rows));
+    }
+  }
+
+  function drawRain() {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.round(cell * 0.86)}px ${MONO_STACK}`;
+    for (let i = 0; i < rain.length; i++) {
+      const d = rain[i];
+      const head = Math.floor(d.y);
+      for (let k = 0; k < d.len; k++) {
+        const gy = head - k;
+        if (gy < 0 || gy >= rows) continue;
+        const ch = RAIN_CHARS[(d.seed + gy) % RAIN_CHARS.length];
+        if (k === 0) {
+          ctx.globalAlpha = 0.9;
+          ctx.fillStyle = RAIN_HEAD;
+        } else {
+          ctx.globalAlpha = 0.2 + 0.62 * (1 - k / d.len);
+          ctx.fillStyle = RAIN_TONES[(d.seed + (k >> 2)) % RAIN_TONES.length];
+        }
+        ctx.fillText(ch, (d.c + 0.5) * cell, (gy + 0.5) * cell);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ============================================================
+   * 6. 粉色爱心（由一格一格的粉色光点拼成，逐个闪烁 + 整体呼吸）
+   * ============================================================ */
+  function drawHeart(t) {
+    const pulse = 1 + 0.05 * Math.sin(t * 1.7);
+    for (let i = 0; i < heartCells.length; i++) {
+      const h = heartCells[i];
+      const a = (t - 0.1 - h.reveal) / 0.6;   // 开场逐格点亮
+      if (a <= 0) continue;
+      const alpha = Math.min(1, a) * (0.68 + 0.32 * Math.sin(t * h.sp + h.ph));
+      if (alpha <= 0.02) continue;
+      const sz = cell * 1.62 * h.size * pulse;
+      const px = (h.gx + 0.5) * cell;
+      const py = (h.gy + 0.5) * cell;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprites.dotPink, px - sz / 2, py - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ============================================================
+   * 7. 文案 → 点阵：把字画到 cols×rows 的“小画布”上再逐像素采样
+   *    采样出来的每个点就是一个字符粒子
+   * ============================================================ */
+  function sampleText(text) {
+    const m = document.createElement('canvas');
+    m.width = cols;
+    m.height = rows;
+    const x = m.getContext('2d', { willReadFrequently: true });
+
+    let fs = Math.max(10, Math.round(rows * 0.235));   // 字高约占屏高 1/4
+    const fontOf = (n) => `900 ${n}px ${TEXT_FONT_STACK}`;
+    x.font = fontOf(fs);
+    const w = x.measureText(text).width;
+    if (w > cols * 0.86) {                              // 太长就等比缩小
+      fs = Math.max(8, Math.floor(fs * (cols * 0.86) / w));
+      x.font = fontOf(fs);
+    }
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.fillStyle = '#fff';
+    x.fillText(text, cols / 2, rows / 2);
+
+    const data = x.getImageData(0, 0, cols, rows).data;
+    const out = [];
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        if (data[(gy * cols + gx) * 4 + 3] > 110) out.push({ x: gx, y: gy });
+      }
+    }
+    return out;
+  }
+
+  /* 生成一句文案的粒子：每个目标格都从中间一片椭圆区域里“飞”过来 */
+  function spawnPhrase(p) {
+    particles.length = 0;
+    const targets = sampleText(p.text);
+    const bandW = cols * 0.27;
+    const bandH = rows * 0.17;
+    for (let i = 0; i < targets.length; i++) {
+      const tg = targets[i];
+      const ang = Math.random() * Math.PI * 2;
+      const rr = Math.pow(Math.random(), 0.55);
+      const sx = cx + Math.cos(ang) * rr * bandW * 1.2 + (Math.random() - 0.5) * cols * 0.08;
+      const sy = cy + Math.sin(ang) * rr * bandH * 1.1 + (Math.random() - 0.5) * rows * 0.06;
+      particles.push({
+        tx: tg.x, ty: tg.y,
+        sx, sy, x: sx, y: sy,
+        t0: clock - (DEBUG_INSTANT ? 3 : 0),
+        delay: Math.random() * CONFIG.appearDur * 0.45,
+        dur: 0.45 + Math.random() * 0.45,
+        ax: (Math.random() - 0.5) * cols * 0.14,   // 飞行弧线的横向偏移
+        state: 'in',                                 // in 聚拢中 → solid 已定格 → out 散开中
+        vx: 0, vy: 0, age: 0, life: 0, blob: 1,
+        glyph: TEXT_GLYPHS[(Math.random() * TEXT_GLYPHS.length) | 0],
+        ph: Math.random() * 6.283,
+      });
+    }
+  }
+
+  /* 定格的字不再需要，全部变成向外飞散的光团 */
+  function dissolve() {
+    for (let i = 0; i < particles.length; i++) {
+      const q = particles[i];
+      if (q.state === 'out') continue;
+      const dx = q.tx - cx;
+      const dy = q.ty - cy;
+      const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.3;
+      const sp = cols * (0.16 + Math.random() * 0.34);  // 格/秒
+      q.vx = Math.cos(ang) * sp;
+      q.vy = Math.sin(ang) * sp * 0.7 - rows * 0.05;
+      q.age = 0;
+      q.life = 0.65 + Math.random() * 0.95;
+      q.blob = 0.8 + Math.random() * 1.5;
+      q.state = 'out';
+    }
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const q = particles[i];
+      if (q.state === 'in') {
+        const prog = (clock - q.t0 - q.delay) / q.dur;
+        if (prog >= 1) {
+          q.x = q.tx; q.y = q.ty;
+          q.state = 'solid';
+        } else if (prog > 0) {
+          const e = 1 - Math.pow(1 - prog, 3);           // easeOutCubic
+          q.x = q.sx + (q.tx - q.sx) * e + Math.sin(prog * Math.PI) * q.ax;
+          q.y = q.sy + (q.ty - q.sy) * e;
+        }
+      } else if (q.state === 'out') {
+        q.age += dt;
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        q.vx *= 1 - 0.7 * dt;
+        q.vy = q.vy * (1 - 0.7 * dt) - rows * 0.07 * dt;  // 轻微向上飘
+        if (q.age >= q.life) particles.splice(i, 1);
+      }
+    }
+  }
+
+  function drawGlyph(q, px, py, alpha, t) {
+    const tw = 0.9 + 0.1 * Math.sin(t * 6 + q.ph);
+    ctx.globalAlpha = alpha * tw;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${Math.round(cell * 1.16)}px ${MONO_STACK}`;
+    ctx.fillText(q.glyph, px, py + cell * 0.04);
+  }
+
+  function drawSolid(q, px, py, t) {
+    // 底层光晕 + 上层白色字形 = 发光点阵字
+    ctx.globalAlpha = 0.3;
+    const gs = cell * 2.6;
+    ctx.drawImage(sprites.blob, px - gs / 2, py - gs / 2, gs, gs);
+    drawGlyph(q, px, py, 0.97, t);
+  }
+
+  function drawParticles(t) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < particles.length; i++) {
+      const q = particles[i];
+      const px = (q.x + 0.5) * cell;
+      const py = (q.y + 0.5) * cell;
+
+      if (q.state === 'in') {
+        const prog = (clock - q.t0 - q.delay) / q.dur;
+        if (prog <= 0) continue;
+        if (prog < 1) {
+          // 还在飞：画成一团柔和的白色光斑，越接近目标越小越实
+          const sz = cell * (2.6 + 1.8 * (1 - prog));
+          ctx.globalAlpha = 0.32 + 0.55 * prog;
+          ctx.drawImage(sprites.blob, px - sz / 2, py - sz / 2, sz, sz);
+          if (prog > 0.55) drawGlyph(q, px, py, (prog - 0.55) / 0.45 * 0.9, t);
+        } else {
+          drawSolid(q, px, py, t);
+        }
+      } else if (q.state === 'solid') {
+        drawSolid(q, px, py, t);
+      } else {
+        const k = q.age / q.life;
+        if (k >= 1) continue;
+        const sz = cell * (2.0 * q.blob + 2.4 * k);
+        ctx.globalAlpha = (1 - k) * (1 - k) * 0.95;
+        ctx.drawImage(sprites.blob, px - sz / 2, py - sz / 2, sz, sz);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ============================================================
+   * 8. 结尾：爱心正中间亮起一颗白色实心小爱心
+   * ============================================================ */
+  function drawFinalHeart(t) {
+    if (t < CONFIG.finalHeartAt) return;
+    for (let i = 0; i < finalCells.length; i++) {
+      const f = finalCells[i];
+      const a = (t - CONFIG.finalHeartAt - f.delay * 0.6) / 0.45;
+      if (a <= 0) continue;
+      const alpha = Math.min(1, a) * (0.78 + 0.22 * Math.sin(t * 3 + f.ph));
+      const sz = cell * 1.5;
+      const px = (f.gx + 0.5) * cell;
+      const py = (f.gy + 0.5) * cell;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprites.dotWhite, px - sz / 2, py - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ============================================================
+   * 9. 时间轴调度：根据 clock 判断当前该“聚拢”还是“炸开”
+   * ============================================================ */
+  function syncTimeline() {
+    let active = null;
+    let dissolving = false;
+    for (let i = 0; i < CONFIG.timeline.length; i++) {
+      const p = CONFIG.timeline[i];
+      if (clock >= p.start && clock < p.start + p.hold + CONFIG.scatterDur) {
+        active = p;
+        dissolving = clock >= p.start + p.hold;
+        break;
+      }
+    }
+    if (active && active !== curPhraseId) {
+      curPhraseId = active;
+      curScattered = false;
+      spawnPhrase(active);
+    }
+    if (active && dissolving && !curScattered) {
+      curScattered = true;
+      dissolve();
+    }
+    if (!active && curPhraseId !== null) {
+      curPhraseId = null;
+      curScattered = false;
+    }
+  }
+
+  function resetCycle() {
+    curPhraseId = null;
+    curScattered = false;
+    particles = [];
+    lastTs = 0;
+  }
+
+  function jumpTo(t) {
+    clock = t;
+    curPhraseId = null;
+    curScattered = false;
+    particles = [];
+    lastTs = 0;
+  }
+
+  /* ============================================================
+   * 10. 尺寸适配
+   * ============================================================ */
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    cell = W < 640 ? 8 : 10;
+    cols = Math.ceil(W / cell);
+    rows = Math.ceil(H / cell);
+    cx = (cols - 1) / 2;
+    cy = (rows - 1) / 2;
+
+    buildHeart();
+    buildRain();
+    // 重新采样当前正在展示的句子，避免缩放后文案错位
+    if (curPhraseId) spawnPhrase(curPhraseId);
+  }
+
+  /* ============================================================
+   * 11. 主循环
+   * ============================================================ */
+  function update(dt) {
+    // 雨滴下落 + 回收
+    for (let i = 0; i < rain.length; i++) {
+      const d = rain[i];
+      d.y += d.speed * dt;
+      if (d.y - d.len > rows) {
+        rain[i] = newDrop(d.c, -Math.random() * rows * 0.35);
+      }
+    }
+    syncTimeline();
+    updateParticles(dt);
+  }
+
+  function render() {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = CONFIG.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    drawRain();                 // 第 1 层：代码雨（暗粉）
+    drawHeart(clock);           // 第 2 层：粉色爱心
+    drawParticles(clock);       // 第 3 层：白色文案 / 光团
+    drawFinalHeart(clock);      // 第 4 层：结尾白色小爱心
+  }
+
+  function frame(ts) {
+    if (!lastTs) lastTs = ts;
+    let dt = (ts - lastTs) / 1000;
+    lastTs = ts;
+    if (dt > 0.05) dt = 0.05;   // 切后台回来时不要一下跳太多
+
+    clock += dt;
+    if (clock >= CONFIG.total) {
+      if (CONFIG.loop) { clock -= CONFIG.total; resetCycle(); }
+      else clock = CONFIG.total - 0.001;
+    }
+
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  /* ============================================================
+   * 12. 交互
+   * ============================================================ */
+  // 点击 / 触摸：在随机列追加一波更快的“流星雨”
+  function meteorShower(n = 46) {
+    const cap = cols * 3;
+    for (let i = 0; i < n && rain.length < cap; i++) {
+      const d = newDrop((Math.random() * cols) | 0, -Math.random() * rows * 0.5);
+      d.speed = 26 + Math.random() * 24;
+      d.len = 10 + Math.floor(Math.random() * 10);
+      rain.push(d);
+    }
+  }
+  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); meteorShower(); });
+
+  // 空格：跳到下一句
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      const next = CONFIG.timeline.find((p) => p.start > clock + 0.05);
+      jumpTo(next ? next.start : CONFIG.finalHeartAt);
+    }
+  });
+
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 120);
+  });
+
+  /* ============================================================
+   * 13. 启动
+   * ============================================================ */
+  buildSprites();
+  // 调试用：地址后加 ?t=12.5 可直接从第 12.5 秒开始播放
+  const t0 = parseFloat(new URLSearchParams(location.search).get('t'));
+  if (isFinite(t0) && t0 >= 0) { clock = t0; DEBUG_INSTANT = true; }
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
