@@ -2,32 +2,64 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#07030a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
 <title>2026 落幕 · 2027 开场</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0d070c; overflow: hidden; }
-  #stage { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
-  /* 暗角 + 极淡扫描线，让画面更接近视频里的笔记本屏幕质感 */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; height: 100dvh; background: #06030a; overflow: hidden;
+    overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  body { position: fixed; inset: 0; }
+  #stage { display: block; width: 100vw; height: 100vh; height: 100dvh; cursor: crosshair; touch-action: none; }
+  /* 暗角 + 扫描线 + 胶片颗粒：CRT 屏幕质感 */
   .vignette {
     position: fixed; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(0,0,0,.55) 100%);
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 48%, rgba(0,0,0,.52) 100%);
   }
   .scanlines {
-    position: fixed; inset: 0; pointer-events: none; opacity: .05;
-    background: repeating-linear-gradient(to bottom, #fff 0 1px, transparent 1px 3px);
+    position: fixed; inset: 0; pointer-events: none; opacity: .055; mix-blend-mode: overlay;
+    background: repeating-linear-gradient(to bottom, rgba(255,255,255,.9) 0 1px, transparent 1px 3px);
+  }
+  .grain {
+    position: fixed; inset: -60%; pointer-events: none; opacity: .07; will-change: transform;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+    animation: grain 1.1s steps(3) infinite;
+  }
+  @keyframes grain {
+    0% { transform: translate3d(0, 0, 0); }
+    33% { transform: translate3d(-1.5%, 1%, 0); }
+    66% { transform: translate3d(1%, -1.5%, 0); }
+    100% { transform: translate3d(0, 0, 0); }
   }
   .hint {
-    position: fixed; right: 18px; bottom: 14px; pointer-events: none; user-select: none;
-    color: #c98aa8; font: 13px/1.4 -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
-    letter-spacing: 1px; opacity: .5;
+    position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
+    pointer-events: none; color: #c98aa8;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    letter-spacing: 1px; opacity: .55; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
   }
+  .hint .coarse { display: none; }
+  @media (hover: none), (pointer: coarse) {
+    .hint .fine { display: none; }
+    .hint .coarse { display: inline; }
+    .hint { font-size: 12px; opacity: .6; }
+  }
+  @media (prefers-reduced-motion: reduce) { .grain { animation: none; } }
 </style>
 </head>
 <body>
 <canvas id="stage"></canvas>
 <div class="vignette"></div>
 <div class="scanlines"></div>
-<div class="hint" id="hint">点击 / 触摸：来一场流星雨 · 空格：下一句</div>
+<div class="grain"></div>
+<div class="hint" id="hint">
+  <span class="fine">点击 / 触摸：来一场流星雨 · 空格：下一句</span>
+  <span class="coarse">轻触屏幕：来一场流星雨</span>
+</div>
 
 <script>
 (() => {
@@ -37,11 +69,7 @@
    * 1. 配置区：改文案、改节奏、改颜色都在这里
    * ============================================================ */
   const CONFIG = {
-    bg: '#0f0710',                 // 背景色（偏紫的近黑）
-    cell: 10,                      // 网格单元大小（CSS px），整屏所有元素都按这个栅格对齐
-
     // 每句文案：start = 开始时间(秒)，hold = 停留时长(秒)
-    // 句子之间留出空隙，空隙里上一句会“炸开”成白色光团再散掉
     timeline: [
       { text: '2026落幕', start: 5.0,  hold: 2.9 },
       { text: '新的一年', start: 10.6, hold: 2.4 },
@@ -68,15 +96,18 @@
   /* 白字用的小字符，远看像像素点阵 */
   const TEXT_GLYPHS = ['8', '0', '8', '0', 'B', '日', '&'];
   const TEXT_FONT_STACK = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Heiti SC", sans-serif';
-  const MONO_STACK = '"Consolas", "SFMono-Regular", "Menlo", "Courier New", monospace';
+  const MONO_STACK = '"Consolas", "SF Mono", "SFMono-Regular", "Menlo", "Roboto Mono", "Courier New", monospace';
 
   /* ============================================================
    * 2. 基础状态
    * ============================================================ */
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { alpha: false });
+  // 代码雨单独画在离屏画布上：destination-out 逐帧衰减形成荧光拖尾
+  const rainCanvas = document.createElement('canvas');
+  const rctx = rainCanvas.getContext('2d');
 
-  let W = 0, H = 0, DPR = 1, cell = 10, cols = 0, rows = 0, cx = 0, cy = 0;
+  let W = 0, H = 0, DPR = 1, RAIN_DPR = 1, cell = 10, cols = 0, rows = 0, cx = 0, cy = 0;
   let rain = [];          // 代码雨雨滴
   let heartCells = [];    // 粉色爱心轮廓（含少量内部星点）
   let finalCells = [];    // 结尾白色实心小爱心
@@ -86,28 +117,62 @@
   let curPhraseId = null; // 当前正在展示的句子下标
   let curScattered = false;
   let sprites = {};
+  let bgGrad = null;      // 背景径向渐变（resize 时重建）
   let DEBUG_INSTANT = false; // 带 ?t= 参数调试时，让文案直接成型而不是从光团开始飞
+
+  // 字形预渲染图集：设备像素级 1:1 贴图，比每帧 fillText 更锐利、更省性能
+  let atlasPx = 16;         // 雨滴图集单格（设备像素）
+  let textBoxPx = 20;       // 文案字形图集单格（设备像素）
+  let rainHeadAtlas = null; // 雨滴头部（亮粉）
+  let rainToneAtlases = []; // 雨滴尾迹（4 档暗粉）
+  let textAtlas = null;     // 文案字形（纯白）
 
   /* ============================================================
    * 3. 预渲染精灵：径向渐变光点，drawImage 比逐帧 shadowBlur 快得多
    * ============================================================ */
   function glowSprite(rgb, core) {
-    const S = 64;
+    const S = 128;
     const c = document.createElement('canvas');
     c.width = c.height = S;
     const x = c.getContext('2d');
     const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
     g.addColorStop(0, `rgba(${rgb},1)`);
-    g.addColorStop(core, `rgba(${rgb},.95)`);
+    g.addColorStop(core, `rgba(${rgb},.92)`);
+    g.addColorStop(core + (1 - core) * 0.45, `rgba(${rgb},.30)`);
+    g.addColorStop(core + (1 - core) * 0.8, `rgba(${rgb},.07)`);
     g.addColorStop(1, `rgba(${rgb},0)`);
     x.fillStyle = g;
     x.fillRect(0, 0, S, S);
     return c;
   }
   function buildSprites() {
-    sprites.blob     = glowSprite('255,244,250', 0.52); // 散开时的白色光团（软边大光晕）
-    sprites.dotPink  = glowSprite('255,166,208', 0.74); // 爱心粉点（核心硬一点）
-    sprites.dotWhite = glowSprite('255,255,255', 0.72); // 结尾白色小爱心
+    sprites.blob      = glowSprite('255,240,248', 0.34); // 散开时的白色光团（柔边大光晕）
+    sprites.dotPink   = glowSprite('255,166,208', 0.62); // 爱心粉点
+    sprites.dotWhite  = glowSprite('255,255,255', 0.60); // 结尾白色小爱心
+    sprites.haloPink  = glowSprite('255,120,180', 0.25); // 爱心整体背后的氛围光
+  }
+
+  /* 字形图集：把一串字符按等宽格子预渲染到一张横条画布，渲染时按格子下标取样 */
+  function makeAtlas(chars, weight, fontPx, boxPx, color) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, chars.length * boxPx);
+    c.height = boxPx;
+    const x = c.getContext('2d');
+    x.font = `${weight} ${fontPx}px ${MONO_STACK}`;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.fillStyle = color;
+    for (let i = 0; i < chars.length; i++) {
+      x.fillText(chars[i], i * boxPx + boxPx / 2, boxPx / 2 + boxPx * 0.04);
+    }
+    return c;
+  }
+  function buildAtlases() {
+    atlasPx = Math.max(12, Math.round(cell * DPR));
+    textBoxPx = Math.round(atlasPx * 1.3);
+    rainHeadAtlas = makeAtlas(RAIN_CHARS, 700, Math.round(atlasPx * 0.86), atlasPx, RAIN_HEAD);
+    rainToneAtlases = RAIN_TONES.map((col) => makeAtlas(RAIN_CHARS, 600, Math.round(atlasPx * 0.86), atlasPx, col));
+    textAtlas = makeAtlas(TEXT_GLYPHS, 800, Math.round(atlasPx * 1.16), textBoxPx, '#ffffff');
   }
 
   /* ============================================================
@@ -161,7 +226,7 @@
   }
 
   /* ============================================================
-   * 5. 代码雨
+   * 5. 代码雨（离屏画布 + 荧光拖尾）
    * ============================================================ */
   function newDrop(c, y) {
     return {
@@ -174,39 +239,60 @@
   }
   function buildRain() {
     rain = [];
+    const dense = cols >= 64;
     for (let c = 0; c < cols; c++) {
-      const n = Math.random() < 0.55 ? 3 : 2;
+      // 小屏（手机竖屏）列少，降低每列雨滴数保帧率
+      const n = dense ? (Math.random() < 0.55 ? 3 : 2) : (Math.random() < 0.35 ? 2 : 1);
       for (let i = 0; i < n; i++) rain.push(newDrop(c, Math.random() * rows));
     }
   }
 
-  function drawRain() {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `600 ${Math.round(cell * 0.86)}px ${MONO_STACK}`;
+  function drawRainLayer() {
+    // 用 destination-out 擦掉一点透明度，上一帧的字符就变成渐隐拖尾
+    rctx.globalCompositeOperation = 'destination-out';
+    rctx.fillStyle = 'rgba(0,0,0,0.26)';
+    rctx.fillRect(0, 0, W, H);
+    rctx.globalCompositeOperation = 'lighter';
+
+    const sp = atlasPx / DPR;
+    const half = sp / 2;
+    const snap = 1 / RAIN_DPR;
     for (let i = 0; i < rain.length; i++) {
       const d = rain[i];
       const head = Math.floor(d.y);
       for (let k = 0; k < d.len; k++) {
         const gy = head - k;
         if (gy < 0 || gy >= rows) continue;
-        const ch = RAIN_CHARS[(d.seed + gy) % RAIN_CHARS.length];
+        const ci = (d.seed + gy) % RAIN_CHARS.length;
+        const dx = Math.round(((d.c + 0.5) * cell - half) / snap) * snap;
+        const dy = Math.round(((gy + 0.5) * cell - half) / snap) * snap;
         if (k === 0) {
-          ctx.globalAlpha = 0.9;
-          ctx.fillStyle = RAIN_HEAD;
+          rctx.globalAlpha = 0.95;
+          rctx.drawImage(rainHeadAtlas, ci * atlasPx, 0, atlasPx, atlasPx, dx, dy, sp, sp);
         } else {
-          ctx.globalAlpha = 0.2 + 0.62 * (1 - k / d.len);
-          ctx.fillStyle = RAIN_TONES[(d.seed + (k >> 2)) % RAIN_TONES.length];
+          rctx.globalAlpha = 0.16 + 0.55 * (1 - k / d.len);
+          const at = rainToneAtlases[(d.seed + (k >> 2)) % rainToneAtlases.length];
+          rctx.drawImage(at, ci * atlasPx, 0, atlasPx, atlasPx, dx, dy, sp, sp);
         }
-        ctx.fillText(ch, (d.c + 0.5) * cell, (gy + 0.5) * cell);
       }
     }
-    ctx.globalAlpha = 1;
+    rctx.globalAlpha = 1;
   }
 
   /* ============================================================
    * 6. 粉色爱心（由一格一格的粉色光点拼成，逐个闪烁 + 整体呼吸）
    * ============================================================ */
+  function drawHeartHalo(t) {
+    const k = Math.min(1, Math.max(0, (t - 0.1) / 2.2));
+    if (k <= 0) return;
+    const pulse = 1 + 0.05 * Math.sin(t * 1.7);
+    const sz = Math.min(W, H) * 0.82 * pulse;
+    const px = (cx + 0.5) * cell;
+    const py = (cy + 0.5) * cell;
+    ctx.globalAlpha = 0.10 * k;
+    ctx.drawImage(sprites.haloPink, px - sz / 2, py - sz / 2, sz, sz);
+  }
+
   function drawHeart(t) {
     const pulse = 1 + 0.05 * Math.sin(t * 1.7);
     for (let i = 0; i < heartCells.length; i++) {
@@ -218,7 +304,7 @@
       const sz = cell * 1.62 * h.size * pulse;
       const px = (h.gx + 0.5) * cell;
       const py = (h.gy + 0.5) * cell;
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * 0.72;
       ctx.drawImage(sprites.dotPink, px - sz / 2, py - sz / 2, sz, sz);
     }
     ctx.globalAlpha = 1;
@@ -234,12 +320,13 @@
     m.height = rows;
     const x = m.getContext('2d', { willReadFrequently: true });
 
-    let fs = Math.max(10, Math.round(rows * 0.235));   // 字高约占屏高 1/4
+    // 竖屏手机受宽度限制，字高同时按行数和列数取小值
+    let fs = Math.max(10, Math.round(Math.min(rows * 0.235, cols * 0.165)));
     const fontOf = (n) => `900 ${n}px ${TEXT_FONT_STACK}`;
     x.font = fontOf(fs);
     const w = x.measureText(text).width;
     if (w > cols * 0.86) {                              // 太长就等比缩小
-      fs = Math.max(8, Math.floor(fs * (cols * 0.86) / w));
+      fs = Math.max(7, Math.floor(fs * (cols * 0.86) / w));
       x.font = fontOf(fs);
     }
     x.textAlign = 'center';
@@ -278,7 +365,7 @@
         ax: (Math.random() - 0.5) * cols * 0.14,   // 飞行弧线的横向偏移
         state: 'in',                                 // in 聚拢中 → solid 已定格 → out 散开中
         vx: 0, vy: 0, age: 0, life: 0, blob: 1,
-        glyph: TEXT_GLYPHS[(Math.random() * TEXT_GLYPHS.length) | 0],
+        gi: (Math.random() * TEXT_GLYPHS.length) | 0, // 图集里的字形下标
         ph: Math.random() * 6.283,
       });
     }
@@ -326,25 +413,25 @@
     }
   }
 
-  function drawGlyph(q, px, py, alpha, t) {
+  function drawTextGlyph(q, px, py, alpha, t) {
     const tw = 0.9 + 0.1 * Math.sin(t * 6 + q.ph);
     ctx.globalAlpha = alpha * tw;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.round(cell * 1.16)}px ${MONO_STACK}`;
-    ctx.fillText(q.glyph, px, py + cell * 0.04);
+    const sp = textBoxPx / DPR;
+    // 对齐到设备像素，字形不糊
+    const x = Math.round((px - sp / 2) * DPR) / DPR;
+    const y = Math.round((py - sp / 2) * DPR) / DPR;
+    ctx.drawImage(textAtlas, q.gi * textBoxPx, 0, textBoxPx, textBoxPx, x, y, sp, sp);
   }
 
   function drawSolid(q, px, py, t) {
     // 底层光晕 + 上层白色字形 = 发光点阵字
-    ctx.globalAlpha = 0.3;
+    ctx.globalAlpha = 0.27;
     const gs = cell * 2.6;
     ctx.drawImage(sprites.blob, px - gs / 2, py - gs / 2, gs, gs);
-    drawGlyph(q, px, py, 0.97, t);
+    drawTextGlyph(q, px, py, 1, t);
   }
 
   function drawParticles(t) {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     for (let i = 0; i < particles.length; i++) {
       const q = particles[i];
       const px = (q.x + 0.5) * cell;
@@ -358,7 +445,7 @@
           const sz = cell * (2.6 + 1.8 * (1 - prog));
           ctx.globalAlpha = 0.32 + 0.55 * prog;
           ctx.drawImage(sprites.blob, px - sz / 2, py - sz / 2, sz, sz);
-          if (prog > 0.55) drawGlyph(q, px, py, (prog - 0.55) / 0.45 * 0.9, t);
+          if (prog > 0.55) drawTextGlyph(q, px, py, (prog - 0.55) / 0.45 * 0.9, t);
         } else {
           drawSolid(q, px, py, t);
         }
@@ -442,21 +529,38 @@
    * 10. 尺寸适配
    * ============================================================ */
   function resize() {
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth;
-    H = window.innerHeight;
+    const nd = Math.min(window.devicePixelRatio || 1, 2);
+    const nw = Math.max(1, window.innerWidth);
+    const nh = Math.max(1, window.innerHeight);
+    if (bgGrad && nd === DPR && nw === W && nh === H) return;
+    DPR = nd;
+    W = nw;
+    H = nh;
     canvas.width = Math.floor(W * DPR);
     canvas.height = Math.floor(H * DPR);
     canvas.style.width = W + 'px';
     canvas.style.height = H + 'px';
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
-    cell = W < 640 ? 8 : 10;
+    // 代码雨图层用稍低的像素比，柔化拖尾同时省手机 GPU
+    RAIN_DPR = Math.min(DPR, 1.5);
+    rainCanvas.width = Math.floor(W * RAIN_DPR);
+    rainCanvas.height = Math.floor(H * RAIN_DPR);
+    rctx.setTransform(RAIN_DPR, 0, 0, RAIN_DPR, 0, 0);
+    rctx.clearRect(0, 0, W, H);
+
+    bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.46, 0, W * 0.5, H * 0.46, Math.hypot(W, H) * 0.62);
+    bgGrad.addColorStop(0, '#1b0c18');
+    bgGrad.addColorStop(0.55, '#100711');
+    bgGrad.addColorStop(1, '#06030a');
+
+    cell = W < 420 ? 8 : W < 640 ? 9 : 10;
     cols = Math.ceil(W / cell);
     rows = Math.ceil(H / cell);
     cx = (cols - 1) / 2;
     cy = (rows - 1) / 2;
 
+    buildAtlases();
     buildHeart();
     buildRain();
     // 重新采样当前正在展示的句子，避免缩放后文案错位
@@ -480,14 +584,22 @@
   }
 
   function render() {
+    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-    ctx.fillStyle = CONFIG.bg;
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    drawRain();                 // 第 1 层：代码雨（暗粉）
-    drawHeart(clock);           // 第 2 层：粉色爱心
-    drawParticles(clock);       // 第 3 层：白色文案 / 光团
-    drawFinalHeart(clock);      // 第 4 层：结尾白色小爱心
+    drawRainLayer();
+
+    // 发光元素统一用 lighter 叠加：重叠处更亮，有霓虹/荧光屏的质感
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(rainCanvas, 0, 0, W, H);   // 第 1 层：代码雨（暗粉 + 拖尾）
+    drawHeartHalo(clock);                    // 第 2 层：爱心氛围光
+    drawHeart(clock);                        // 第 3 层：粉色爱心
+    drawParticles(clock);                    // 第 4 层：白色文案 / 光团
+    drawFinalHeart(clock);                   // 第 5 层：结尾白色小爱心
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
   }
 
   function frame(ts) {
@@ -511,7 +623,7 @@
    * 12. 交互
    * ============================================================ */
   // 点击 / 触摸：在随机列追加一波更快的“流星雨”
-  function meteorShower(n = 46) {
+  function meteorShower(n = cols >= 64 ? 46 : 30) {
     const cap = cols * 3;
     for (let i = 0; i < n && rain.length < cap; i++) {
       const d = newDrop((Math.random() * cols) | 0, -Math.random() * rows * 0.5);
@@ -520,7 +632,10 @@
       rain.push(d);
     }
   }
-  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); meteorShower(); });
+  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); meteorShower(); }, { passive: false });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // 手机上禁止拖动页面 / 下拉刷新
+  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
   // 空格：跳到下一句
   window.addEventListener('keydown', (e) => {
@@ -532,10 +647,13 @@
   });
 
   let resizeTimer = 0;
-  window.addEventListener('resize', () => {
+  function scheduleResize() {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(resize, 120);
-  });
+    resizeTimer = setTimeout(resize, 140);
+  }
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', scheduleResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleResize);
 
   /* ============================================================
    * 13. 启动
